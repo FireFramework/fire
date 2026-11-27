@@ -32,6 +32,7 @@ import com.zto.fire.flink.enu.DistributeModule
 import com.zto.fire.flink.sync.{FlinkLineageAccumulatorManager, FlinkStandardAccumulatorManager}
 import com.zto.fire.predef._
 import org.apache.commons.lang3.StringUtils
+import org.apache.flink.configuration.GlobalConfiguration
 import org.apache.flink.runtime.checkpoint.CheckpointCoordinator
 import spark._
 
@@ -60,6 +61,7 @@ private[fire] class FlinkSystemRestful(var baseFlink: BaseFlink, val restfulRegi
       .addRest(RestCase(RequestMethod.POST.toString, s"/system/collectLineage", collectLineage))
       .addRest(RestCase(RequestMethod.POST.toString, s"/system/collectApiLineage", collectApiLineage))
       .addRest(RestCase(RequestMethod.POST.toString, s"/system/collectStandard", collectStandard))
+      .addRest(RestCase(RequestMethod.GET.toString, s"/system/getJmRestUrl", getJmRestUrl))
   }
 
   /**
@@ -311,6 +313,19 @@ private[fire] class FlinkSystemRestful(var baseFlink: BaseFlink, val restfulRegi
         logError(s"[sql] 执行用户sql失败：json=$json", e)
         ResultMsg.buildError("执行用户sql失败，异常堆栈：" + ExceptionBus.stackTrace(e), ErrorCode.ERROR)
       }
+    }
+  }
+
+  /**
+   * 获取 Flink RestServerEndpoint 的真实地址（对应 log "Rest endpoint listening at {}:{}"）
+   */
+  @Rest("/system/getJmRestUrl")
+  def getJmRestUrl(request: Request, response: Response): AnyRef = {
+    val restUrl = GlobalConfiguration.getJmRestUrl
+    if(StringUtils.isNotBlank(restUrl)){
+      ResultMsg.buildSuccess(GlobalConfiguration.getJmRestUrl, ErrorCode.SUCCESS.toString)
+    } else{
+      ResultMsg.buildError("未获取到jm地址：", ErrorCode.ERROR)
     }
   }
 }
