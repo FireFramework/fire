@@ -122,7 +122,6 @@ object JobMannagerRestUtil extends Serializable with Logging {
           }
 
           val resourceRequirements = mapper.writeValueAsString(root)
-          logInfo(s"[hotRestart] 请求地址：$url")
           logInfo(s"[hotRestart] 提交的资源要求：$resourceRequirements")
           HttpClientUtils.doPut(url, resourceRequirements)
 

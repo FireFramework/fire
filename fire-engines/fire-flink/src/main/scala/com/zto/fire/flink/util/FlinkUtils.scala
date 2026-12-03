@@ -413,8 +413,6 @@ object FlinkUtils extends Serializable with Logging {
     if (env == null) return null
     val javaEnv = env.getJavaEnv
     if (javaEnv == null) return null
-    // getConfiguration是StreamExecutionEnvironment自身声明的方法（1.12-1.14为protected，1.15+为public），
-    // 运行时的env均为其子类，故此处基于父类反射调用
     val method = classOf[JStreamExecutionEnvironment].getDeclaredMethod("getConfiguration")
     method.setAccessible(true)
     val configuration = method.invoke(javaEnv)

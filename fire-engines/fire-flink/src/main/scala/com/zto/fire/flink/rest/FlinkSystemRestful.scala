@@ -334,7 +334,7 @@ private[fire] class FlinkSystemRestful(var baseFlink: BaseFlink, val restfulRegi
 
   /**
    * 查询当前任务的资源要求
-   * <p>成功时返回裸数字（所有算子并行度上限的最大值），失败时返回ResultMsg的错误信息</p>
+   * <p>当前所有算子的最大值</p>
    */
   @Rest("/system/resourceRequirements")
   def resourceRequirements(request: Request, response: Response): AnyRef = {
