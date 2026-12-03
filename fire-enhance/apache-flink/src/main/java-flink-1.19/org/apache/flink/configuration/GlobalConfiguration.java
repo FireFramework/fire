@@ -447,6 +447,25 @@ public final class GlobalConfiguration {
         return runMode;
     }
 
+    // TODO: ------------ start：二次开发代码 --------------- //
+    // Flink RestServerEndpoint 真实地址（对应 log "Rest endpoint listening at {}:{}"）
+    private static String jmRestUrl;
+
+    /**
+     * 设置 Flink RestServerEndpoint 真实地址（由 RestServerEndpoint.start() 调用）
+     */
+    public static void setJmRestEndpoint(String restUrl) {
+        jmRestUrl = restUrl;
+    }
+
+    /**
+     * 获取 Flink RestServerEndpoint 的 restBaseUrl（http://advertisedAddress:port）
+     */
+    public static String getJmRestUrl() {
+        return jmRestUrl;
+    }
+    // TODO: ------------ end：二次开发代码 --------------- //
+
     /**
      * 加载必要的配置文件
      */

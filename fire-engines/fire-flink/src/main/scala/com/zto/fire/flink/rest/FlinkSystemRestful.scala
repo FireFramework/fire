@@ -30,8 +30,10 @@ import com.zto.fire.common.lineage._
 import com.zto.fire.flink.bean.{CheckpointParams, DistributeBean}
 import com.zto.fire.flink.enu.DistributeModule
 import com.zto.fire.flink.sync.{FlinkLineageAccumulatorManager, FlinkStandardAccumulatorManager}
+import com.zto.fire.flink.util.JobMannagerRestUtil
 import com.zto.fire.predef._
 import org.apache.commons.lang3.StringUtils
+import org.apache.flink.configuration.GlobalConfiguration
 import org.apache.flink.runtime.checkpoint.CheckpointCoordinator
 import spark._
 
@@ -60,6 +62,9 @@ private[fire] class FlinkSystemRestful(var baseFlink: BaseFlink, val restfulRegi
       .addRest(RestCase(RequestMethod.POST.toString, s"/system/collectLineage", collectLineage))
       .addRest(RestCase(RequestMethod.POST.toString, s"/system/collectApiLineage", collectApiLineage))
       .addRest(RestCase(RequestMethod.POST.toString, s"/system/collectStandard", collectStandard))
+      .addRest(RestCase(RequestMethod.GET.toString, s"/system/getJmRestUrl", getJmRestUrl))
+      .addRest(RestCase(RequestMethod.GET.toString, s"/system/resourceRequirements", resourceRequirements))
+      .addRest(RestCase(RequestMethod.POST.toString, s"/system/hotRestart", hotRestart))
   }
 
   /**
@@ -310,6 +315,48 @@ private[fire] class FlinkSystemRestful(var baseFlink: BaseFlink, val restfulRegi
       case e: Exception => {
         logError(s"[sql] 执行用户sql失败：json=$json", e)
         ResultMsg.buildError("执行用户sql失败，异常堆栈：" + ExceptionBus.stackTrace(e), ErrorCode.ERROR)
+      }
+    }
+  }
+
+  /**
+   * 获取 Flink RestServerEndpoint 的真实地址（对应 log "Rest endpoint listening at {}:{}"）
+   */
+  @Rest("/system/getJmRestUrl")
+  def getJmRestUrl(request: Request, response: Response): AnyRef = {
+    val restUrl = GlobalConfiguration.getJmRestUrl
+    if(StringUtils.isNotBlank(restUrl)){
+      ResultMsg.buildSuccess(GlobalConfiguration.getJmRestUrl, ErrorCode.SUCCESS.toString)
+    } else{
+      ResultMsg.buildError("未获取到jm地址：", ErrorCode.ERROR)
+    }
+  }
+
+  /**
+   * 查询当前任务的资源要求
+   * <p>当前所有算子的最大值</p>
+   */
+  @Rest("/system/resourceRequirements")
+  def resourceRequirements(request: Request, response: Response): AnyRef = {
+    logInfo(s"Ip address ${request.ip()} request /system/resourceRequirements")
+    JobMannagerRestUtil.resourceRequirements()
+  }
+
+  /**
+   * 热重启：动态调整当前任务的全局并行度
+   * <p>请求体：{"parallelism": 8}</p>
+   */
+  @Rest("/system/hotRestart")
+  def hotRestart(request: Request, response: Response): AnyRef = {
+    val json = request.body
+    try {
+      logInfo(s"Ip address ${request.ip()} request /system/hotRestart")
+      logInfo(s"请求fire进行热重启：$json")
+      JobMannagerRestUtil.hotRestart(JSONUtils.getValue[Integer](json, "parallelism", null))
+    } catch {
+      case e: Exception => {
+        logError(s"[hotRestart] 热重启失败：json=$json", e)
+        ResultMsg.buildError("热重启失败", ErrorCode.ERROR)
       }
     }
   }

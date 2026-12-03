@@ -331,7 +331,9 @@ class HBaseConnector(val conf: Configuration = null, val keyNum: Int = KeyNum._1
       addHBaseDatasource(tableName, FOperation.GET, keyNum)
       table = this.getTable(tableName)
       list ++= table.get(getList)
-      logInfo(s"HBase 批量get ${hbaseClusterUrl(keyNum)}.${tableName}执行成功, 总计${list.size}条")
+      if(FireFrameworkConf.hbaseLogPrintEnable){
+        logInfo(s"HBase 批量get ${hbaseClusterUrl(keyNum)}.${tableName}执行成功, 总计${list.size}条")
+      }
       list
     } {
       this.closeTable(table)
@@ -351,7 +353,9 @@ class HBaseConnector(val conf: Configuration = null, val keyNum: Int = KeyNum._1
     val getList = for (rowKey <- rowKeyList) yield HBaseConnector.buildGet(rowKey)
     val starTime = currentTime
     val resultList = this.getResult(tableName, getList: _*)
-    logInfo(s"HBase 批量get ${hbaseClusterUrl(keyNum)}.${tableName}执行成功, 总计${resultList.size}条, 耗时：${elapsed(starTime)}")
+    if(FireFrameworkConf.hbaseLogPrintEnable){
+      logInfo(s"HBase 批量get ${hbaseClusterUrl(keyNum)}.${tableName}执行成功, 总计${resultList.size}条, 耗时：${elapsed(starTime)}")
+    }
     resultList
   }
 
