@@ -32,8 +32,10 @@ import org.apache.calcite.sql.parser.{SqlParser => CalciteParser}
 import org.apache.commons.lang3.StringUtils
 import org.apache.flink.api.common.ExecutionConfig.ClosureCleanerLevel
 import org.apache.flink.api.common.{ExecutionConfig, ExecutionMode, InputDependencyConstraint}
+import org.apache.flink.configuration.{PipelineOptionsInternal, ReadableConfig}
 import org.apache.flink.runtime.util.EnvironmentInformation
 import org.apache.flink.sql.parser.impl.FlinkSqlParserImpl
+import org.apache.flink.streaming.api.environment.{StreamExecutionEnvironment => JStreamExecutionEnvironment}
 import org.apache.flink.table.api.{SqlDialect => FlinkSqlDialect}
 import org.apache.flink.table.data.binary.BinaryStringData
 import org.apache.flink.table.data.{DecimalData, GenericRowData, RowData}
@@ -398,6 +400,27 @@ object FlinkUtils extends Serializable with Logging {
    * 获取applicationId
    */
   def getApplicationId: String = PropUtils.getString("high-availability.cluster-id")
+
+  /**
+   * 获取当前任务的jobId
+   * <p>application模式下，ApplicationDispatcherBootstrap会将固定的jobId写入
+   * PipelineOptionsInternal.PIPELINE_FIXED_JOB_ID，此处从当前任务env所持有的configuration中读取该值</p>
+   *
+   * @return 当前任务的jobId，获取不到时返回null
+   */
+  def getJobId: String = {
+    val env = FlinkSingletonFactory.streamEnv
+    if (env == null) return null
+    val javaEnv = env.getJavaEnv
+    if (javaEnv == null) return null
+    // getConfiguration是StreamExecutionEnvironment自身声明的方法（1.12-1.14为protected，1.15+为public），
+    // 运行时的env均为其子类，故此处基于父类反射调用
+    val method = classOf[JStreamExecutionEnvironment].getDeclaredMethod("getConfiguration")
+    method.setAccessible(true)
+    val configuration = method.invoke(javaEnv)
+    if (configuration == null) null
+    else configuration.asInstanceOf[ReadableConfig].getOptional(PipelineOptionsInternal.PIPELINE_FIXED_JOB_ID).orElse(null)
+  }
 
   /**
    * 获取flink版本号
