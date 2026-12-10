@@ -72,9 +72,12 @@ object JobMannagerRestUtil extends Serializable with Logging {
   }
 
   /**
-   * 热重启：动态调整当前任务的全局并行度
-   * <p>先读取任务当前的资源要求，将所有算子的并行度上下限改写为目标值后再提交给flink，
+   * 热重启：动态调整当前任务的并行度
+   * <p>先读取任务当前的资源要求，将可调整算子的并行度上下限改写为目标值后再提交给flink，
    * 由flink的adaptive调度器在运行时生效，无需重启任务</p>
+   * <p>注意：并行度上下限均为1的算子（如Hive/文件sink的committer）会保持不动，
+   * 因为这类算子通常强依赖单并行度语义，强制扩大并行度会破坏其正确性
+   * （如文件sink的提交算子rescale后无法正确恢复，可能导致恢复失败或脏文件）</p>
    *
    * @param parallelism 目标并行度
    * @return 接口调用结果
@@ -107,19 +110,10 @@ object JobMannagerRestUtil extends Serializable with Logging {
             }
           }
 
-          // 将所有算子的并行度上下限统一改写为目标值
-          val vertices = root.fields()
-          while (vertices.hasNext) {
-            val vertex = vertices.next().getValue
-            if (vertex.isObject) {
-              val vertexNode = vertex.asInstanceOf[ObjectNode]
-              val parallelismNode =
-                if (vertexNode.has("parallelism") && vertexNode.get("parallelism").isObject) vertexNode.get("parallelism").asInstanceOf[ObjectNode]
-                else vertexNode.putObject("parallelism")
-              parallelismNode.put("lowerBound", target)
-              parallelismNode.put("upperBound", target)
-            }
-          }
+          // 将可调整算子的并行度上下限统一改写为目标值
+          // 并行度上下限均为1的算子（如Hive/文件sink的committer）必须保持不动，否则会破坏其单并行度语义
+          val pinnedVertices = this.applyTargetParallelism(root, target)
+          if (pinnedVertices.nonEmpty) logInfo(s"[hotRestart] 以下算子并行度上下限均为1，保持不动：${pinnedVertices.mkString(",")}")
 
           val resourceRequirements = mapper.writeValueAsString(root)
           logInfo(s"[hotRestart] 提交的资源要求：$resourceRequirements")
@@ -131,9 +125,10 @@ object JobMannagerRestUtil extends Serializable with Logging {
           if (this.isErrorResponse(applied)) {
             ResultMsg.buildError(s"热重启失败，响应：$applied", ErrorCode.ERROR)
           } else if (!this.isParallelismApplied(applied, target)) {
-            ResultMsg.buildError(s"热重启未生效，期望并行度：$target，当前资源要求：$applied", ErrorCode.ERROR)
+            ResultMsg.buildError(s"热重启未生效，请联系平台管理人员，期望并行度：$target，当前资源要求：$applied", ErrorCode.ERROR)
           } else {
-            ResultMsg.buildSuccess(s"热重启成功，jobId=${FlinkUtils.getJobId}，全局并行度已调整为$target", ErrorCode.SUCCESS.toString)
+            val pinnedHint = if (pinnedVertices.nonEmpty) s"，其中${pinnedVertices.size}个并行度上下限均为1的算子保持不动" else ""
+            ResultMsg.buildSuccess(s"热重启成功，jobId=${FlinkUtils.getJobId}，可调整算子的并行度已调整为$target$pinnedHint", ErrorCode.SUCCESS.toString)
           }
         } catch {
           case e: Exception => {
@@ -144,6 +139,40 @@ object JobMannagerRestUtil extends Serializable with Logging {
       }
       case None => ResultMsg.buildError("未获取到jm的rest地址或当前任务的jobId", ErrorCode.ERROR)
     }
+  }
+
+  /**
+   * 将资源要求中可调整算子的并行度上下限改写为目标值
+   * <p>并行度上下限均为1的算子（如Hive/文件sink的committer）保持不动，直接跳过，
+   * 避免破坏其强依赖单并行度的语义（如文件sink的提交算子rescale后无法正确恢复）</p>
+   *
+   * @param root   resource-requirements接口返回的资源要求（会被原地修改）
+   * @param target 目标并行度
+   * @return 被跳过的算子key列表（并行度上下限均为1）
+   */
+  private[this] def applyTargetParallelism(root: JsonNode, target: Int): ArrayBuffer[String] = {
+    val pinnedVertices = ArrayBuffer.empty[String]
+    val vertices = root.fields()
+    while (vertices.hasNext) {
+      val entry = vertices.next()
+      val vertex = entry.getValue
+      if (vertex.isObject) {
+        val vertexNode = vertex.asInstanceOf[ObjectNode]
+        val parallelismNode =
+          if (vertexNode.has("parallelism") && vertexNode.get("parallelism").isObject) vertexNode.get("parallelism").asInstanceOf[ObjectNode]
+          else vertexNode.putObject("parallelism")
+        val lowerBound = parallelismNode.path("lowerBound").asInt(0)
+        val upperBound = parallelismNode.path("upperBound").asInt(0)
+        if (lowerBound == 1 && upperBound == 1) {
+          // 上下限均为1，保持不动
+          pinnedVertices += entry.getKey
+        } else {
+          parallelismNode.put("lowerBound", target)
+          parallelismNode.put("upperBound", target)
+        }
+      }
+    }
+    pinnedVertices
   }
 
   /**
@@ -163,7 +192,8 @@ object JobMannagerRestUtil extends Serializable with Logging {
   }
 
   /**
-   * 校验资源要求中所有算子的并行度是否均已调整为期望值
+   * 校验资源要求中所有可调整算子的并行度是否均已调整为期望值
+   * <p>并行度上下限均为1的算子（如Hive/文件sink的committer）本就保持不动，视为已生效</p>
    *
    * @param response 查询到的资源要求
    * @param target   期望的并行度
@@ -178,8 +208,14 @@ object JobMannagerRestUtil extends Serializable with Logging {
     while (vertices.hasNext) {
       val entry = vertices.next()
       val parallelism: JsonNode = entry.getValue.path("parallelism")
-      if (parallelism.isMissingNode || parallelism.path("lowerBound").asInt(-1) != target || parallelism.path("upperBound").asInt(-1) != target) {
+      if (parallelism.isMissingNode) {
         notApplied += entry.getKey
+      } else {
+        val lowerBound = parallelism.path("lowerBound").asInt(-1)
+        val upperBound = parallelism.path("upperBound").asInt(-1)
+        // 上下限均为1的算子保持不动，视为已生效；其余算子需等于目标值
+        val applied = (lowerBound == 1 && upperBound == 1) || (lowerBound == target && upperBound == target)
+        if (!applied) notApplied += entry.getKey
       }
     }
 
